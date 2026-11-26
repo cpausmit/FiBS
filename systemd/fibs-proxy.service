@@ -1,0 +1,9 @@
+#---------------------------------------------------------------------------------------------------
+# Renew the grid proxy (full lifetime) when it has less than 48 hours left.
+#---------------------------------------------------------------------------------------------------
+[Unit]
+Description=FiBS grid proxy renewal
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'source %h/Tools/FiBS/bin/fibsEnv && vomit.sh 48 >> $FIBS_LOGS/proxy-$(hostname).log 2>&1'

@@ -1,0 +1,13 @@
+#---------------------------------------------------------------------------------------------------
+# Purge the database queues once a week (Monday morning, or at the next start if that was missed).
+#---------------------------------------------------------------------------------------------------
+[Unit]
+Description=FiBS weekly queue purge on %i
+
+[Timer]
+OnCalendar=Mon *-*-* 06:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

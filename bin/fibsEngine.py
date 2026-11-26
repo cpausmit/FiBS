@@ -8,6 +8,7 @@
 #---------------------------------------------------------------------------------------------------
 import os,sys,getopt,re,time,socket
 import dblock
+import fibsqueue
 
 try:
     import ConfigParser
@@ -184,10 +185,15 @@ os.system("mkdir -p " + outerr)
 # make sure now to capture all input and open and close to keep it up to date
 os.system("touch " + log)
 handleStdout = sys.stdout
-sys.stdout = open(log,'a')
+sys.stdout = open(log,'a',buffering=1)          # line buffered: log is always current
 
-# Grab files from the list (first lock, re-write and unlock)
-#-----------------------------------------------------------
+# Grab files from the queue (fibsqueue: waiting list plus what this engine is running)
+#------------------------------------------------------------------------------------
+queue = fibsqueue.FibsQueue(os.path.basename(configFile)[:-4])
+engine = queue.engineId(instance)
+recovered = queue.recover(engine)
+if len(recovered) > 0:
+    print(" fibsEngine: put back %d item(s) claimed before restart: %s"%(len(recovered),engine))
 
 # -- testing with a limited duration queue (engine will exit once work is done)
 # files = ['0','1']
@@ -196,7 +202,7 @@ sys.stdout = open(log,'a')
 # -- stay in there and let job develop
 while True:
 
-    files = pullFilesFromList(task,list,nentries,debug)
+    files = queue.claim(engine,nentries)
     if debug>1:
         print(" fibsEngine: list files")
         print(files)
@@ -230,6 +236,7 @@ while True:
                 os.system("mv %s %s %s/errs/%d"%(out,err,outerr,rc))
             else:
                 print(" fibsEngine: SUCCESS on %s"%(file))
+            queue.done(engine,file,rc)
         else:
             print(' fibsEngine: there is no work here to be done. (sleep 5)')
             time.sleep(5)

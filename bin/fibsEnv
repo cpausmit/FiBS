@@ -1,0 +1,8 @@
+#!/bin/bash
+#---------------------------------------------------------------------------------------------------
+# Environment for FiBS engines started by systemd (no login shell, so set up what .bashrc does).
+# Source it:  source $HOME/Tools/FiBS/bin/fibsEnv
+#---------------------------------------------------------------------------------------------------
+# Kraken setup also sets up FiBS, T2Tools and Dools (the checkFile task needs all of them)
+source /home/tier3/cmsprod/Tools/Kraken/setup.sh > /dev/null
+source /home/tier3/cmsprod/Tools/Kraken/agents/setup.sh > /dev/null

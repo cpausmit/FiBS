@@ -12,12 +12,17 @@
 # perfrom the various tests on the file.
 #===================================================================================================
 import os,sys,socket,subprocess
-import datetime
+import calendar,datetime,time
 import MySQLdb
 import rex
 
 Prefix = os.getenv('KRAKEN_TMP_PREFIX')
 CERT = '/tmp/x509up_u%d' % os.getuid()
+
+# jobs upload to '<uuid>_copy.root' and rename to '<uuid>_tmp.root' when the copy is complete (if the
+# storage lets them), files modified more recently than MIN_AGE seconds might still be uploading
+XRD_DOOR = 't2dsk0011.cmsaf.mit.edu'
+MIN_AGE = 30*60
 
 usage = "\n   usage:  checkFile.py  <file> \n"
 
@@ -83,9 +88,51 @@ def findFileSize(file):
     print(' LIST: ' + cmd)
     (rc,out,err) = remoteX.executeLocalAction(cmd)
     fileSize = int((out.split(" ")[0]).split(":")[1])
-    print(' SIZE: %ld'%fileSize)
+    print(' size: %ld'%fileSize)
 
     return fileSize
+
+def fileAge(file):
+    # seconds since the last modification of the file (-1 if it cannot be determined)
+
+    lfn = file.replace('/cms/store/','/store/',1)
+    cmd = ['xrdfs',XRD_DOOR,'stat',lfn]
+    try:
+        p = subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        (out, err) = p.communicate(timeout=120)
+    except Exception as e:
+        print(' WARNING -- stat failed: %s'%(str(e)))
+        return -1
+    for line in out.decode().split("\n"):
+        if line.startswith('MTime:'):
+            mtime = calendar.timegm(time.strptime(line.split(':',1)[1].strip(),'%Y-%m-%d %H:%M:%S'))
+            age = int(time.time()) - mtime
+            print(' AGE: %d sec -- %s'%(age,file))
+            return age
+    print(' WARNING -- no modification time (rc=%d): %s'%(p.returncode,err.decode().strip()))
+    return -1
+
+def isYoung(file):
+    # file was modified recently (or its age is unknown) so it might still be uploading
+
+    age = fileAge(file)
+    return (age < 0 or age < MIN_AGE)
+
+def promoteCopy(file):
+    # a '_copy' file that has not changed for long enough is complete: rename it to the '_tmp' name
+    # (returns the new name, or '' if the file is to be left alone for now)
+
+    if isYoung(file):
+        print(' SKIP -- file too young, might still be uploading: %s'%(file))
+        return ''
+    tmpFile = file.replace('_copy.root','_tmp.root')
+    cmd = "t2tools.py --action mv --source " +  file + " --target " + tmpFile
+    print(' PROMOTE: ' + cmd)
+    (rc,out,err) = remoteX.executeLocalAction(cmd)
+    if rc != 0:
+        print(' ERROR -- promote failed: %d\n  - out:\n %s\n  - err:\n %s'%(rc,out,err))
+        return ''
+    return tmpFile
 
 def getName(file):
     # extract the unique file name
@@ -198,6 +245,13 @@ def makeDatabaseEntry(requestId,fileName,nEvents,fileSize):
             raise
 
 def processFile(file):
+    # a job's upload under the '_copy' name is only processed once it is complete
+    if file.endswith('_copy.root'):
+        file = promoteCopy(file)
+        if file == '':
+            showSetup('end')
+            return
+
     # doing the cataloging here: result is the number of events found in the file
     (out,err,entry) = catalogFile(file)
     nEvents = numberOfEventsInEntry(entry)
@@ -209,7 +263,7 @@ def processFile(file):
     
     print(' CATALOG: %d -- %s'%(nEvents,file))
     
-    # find all relevant infromation about the file
+    # find all relevant information about the file
     fileName = getName(file)
     (requestId,datasetId,blockName,nEventsLfn,config,version,dataset) = getFileInfo(file)
     
@@ -241,6 +295,10 @@ def processFile(file):
         print(' ERROR: event counts disagree or not positive (LFN %d,File %d). EXIT!'%\
               (nEventsLfn,nEvents))
     
+        if delete and isYoung(file):
+            # might be a partial upload: do not delete now, it is checked again in a later cycle
+            delete = False
+            print(' SKIP -- file too young, not deleted (might still be uploading): %s'%(file))
         if delete:
             cmd = "t2tools.py --action rm --source " +  file
             #print(' REMOVING FILE: ' + cmd,file=sys.stderr)
@@ -270,7 +328,7 @@ showSetup('start')
 files = sys.argv[1:]
 
 # Make sure database is there
-Db = MySQLdb.connect(read_default_file="/home/tier3/cmsprod/.my.cnf",read_default_group="mysql",db="Bambu")
+Db = MySQLdb.connect(read_default_file="/home/tier3/cmsprod/.mysql/my.cnf",read_default_group="mysql",db="Bambu")
 Cursor = Db.cursor()
 # make sure we can work remotely
 remoteX = rex.Rex('none','none')

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+#---------------------------------------------------------------------------------------------------
+# fibsQueue -- look at and change the work queue of a FiBS task.
+#
+#   fibsQueue <task> count              number of waiting items         (was: wc -l <task>.list)
+#   fibsQueue <task> ls                 waiting items, one per line     (pipe into grep, wc ...)
+#   fibsQueue <task> ls --running       items the engines work on right now
+#   fibsQueue <task> status             waiting and running, per engine with the age of its claim
+#   fibsQueue <task> add     [file|-]   add items, duplicates and running items are left out
+#   fibsQueue <task> replace [file|-]   the items become the complete waiting list (running left out)
+#
+# Only with the database backend ([general] queue = db in the task config):
+#   fibsQueue <task> ls --failed        items whose last try failed (task exit code not 0)
+#   fibsQueue <task> retry              failed items become waiting again
+#   fibsQueue <task> requeue <hours>    running items claimed longer ago become waiting (dead host)
+#   fibsQueue <task> purge   <days>     forget finished and dropped items older than days
+#   fibsQueue <task> import             move the items of the old list file into the database
+#
+# Items are read from the given file or from stdin ('-' or no file). No fibsLock.py needed.
+#---------------------------------------------------------------------------------------------------
+import os,sys,time
+import fibsqueue
+
+usage = " usage: fibsQueue <task> count | ls [--running|--failed] | status | add [file|-]\n" \
+      + "                         | replace [file|-] | retry | requeue <hours> | purge <days> | import"
+
+def readItems(source):
+    if source in (None,'-'):
+        lines = sys.stdin.read().split('\n')
+    else:
+        with open(source) as fH:
+            lines = fH.read().split('\n')
+    return [ l.strip() for l in lines if l.strip() != '' and not l.startswith('#') ]
+
+def needDb(queue,verb):
+    if queue.backend != 'db':
+        print(' ERROR - "%s" needs the database backend ([general] queue = db)'%(verb),file=sys.stderr)
+        sys.exit(1)
+
+def needNumber(args,verb):
+    if len(args) < 1 or not args[0].isdigit():
+        print(' ERROR - "%s" needs a number\n%s'%(verb,usage),file=sys.stderr)
+        sys.exit(1)
+    return int(args[0])
+
+if len(sys.argv) > 1 and sys.argv[1] in ('-h','--help'):
+    print(usage)
+    sys.exit(0)
+if len(sys.argv) < 3:
+    print(usage,file=sys.stderr)
+    sys.exit(1)
+
+task,verb,args = sys.argv[1],sys.argv[2],sys.argv[3:]
+try:
+    queue = fibsqueue.FibsQueue(task)
+except (FileNotFoundError,ValueError) as e:
+    print(' ERROR - %s'%(str(e)),file=sys.stderr)
+    sys.exit(1)
+
+if   verb == 'count':
+    print(queue.count())
+elif verb == 'ls':
+    if   '--running' in args:
+        items = queue.runningItems()
+    elif '--failed' in args:
+        needDb(queue,'ls --failed')
+        items = queue.failed()
+    else:
+        items = queue.waiting()
+    for item in items:
+        print(item)
+elif verb == 'status':
+    running = queue.running()
+    nRunning = sum(len(items) for (t,items) in running.values())
+    print(' %s (%s queue): %d waiting, %d running on %d engine(s)'\
+          %(task,queue.backend,queue.count(),nRunning,len(running)))
+    history = queue.history(24)
+    if queue.backend == 'db':
+        print('   last 24 hours: %d done, %d failed'%(history.get('done',0),history.get('failed',0)))
+    now = time.time()
+    for engine,(t,items) in running.items():
+        print('   %-26s %2d item(s), claimed %5d s ago: %s'\
+              %(engine,len(items),now-t,os.path.basename(items[0])))
+elif verb in ('add','replace'):
+    items = readItems(args[0] if len(args) > 0 else None)
+    if verb == 'add':
+        n = queue.add(items)
+        print(' added %d of %d item(s), now %d waiting'%(n,len(items),queue.count()),file=sys.stderr)
+    else:
+        n = queue.replace(items)
+        print(' replaced: %d waiting (%d given)'%(n,len(items)),file=sys.stderr)
+elif verb == 'retry':
+    needDb(queue,verb)
+    print(' %d failed item(s) waiting again'%(queue.retryFailed()),file=sys.stderr)
+elif verb == 'requeue':
+    needDb(queue,verb)
+    print(' %d running item(s) waiting again'%(queue.requeue(needNumber(args,verb))),file=sys.stderr)
+elif verb == 'purge':
+    needDb(queue,verb)
+    print(' %d old item(s) removed'%(queue.purge(needNumber(args,verb))),file=sys.stderr)
+elif verb == 'import':
+    needDb(queue,verb)
+    n = queue.importList()
+    print(' imported %d item(s) from %s (kept as .imported), now %d waiting'\
+          %(n,queue.listFile,queue.count()),file=sys.stderr)
+else:
+    print(' ERROR - unknown command: %s\n%s'%(verb,usage),file=sys.stderr)
+    sys.exit(1)
+
+sys.exit(0)

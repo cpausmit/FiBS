@@ -1,0 +1,26 @@
+#---------------------------------------------------------------------------------------------------
+# FiBS engine as a systemd user unit, one unit per engine instance:  fibs@<task>:<host>:<n>.service
+#   e.g.  systemctl --user start fibs@checkFile:t3desk000:1.service  (fibsService.py does this for you)
+#
+# The home directory (and with it ~/.config/systemd/user) is shared by all workers, so an instance
+# enabled on one host is seen by all of them: ExecCondition skips instances that belong to other hosts.
+#---------------------------------------------------------------------------------------------------
+[Unit]
+Description=FiBS engine %i
+Wants=fibs-proxy.service network-online.target
+After=fibs-proxy.service network-online.target
+# keep restarting forever (with RestartSec delay), never give up
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecCondition=%h/Tools/FiBS/bin/fibsUnit --check %i
+ExecStart=%h/Tools/FiBS/bin/fibsUnit %i
+Restart=on-failure
+RestartSec=60
+# the engine and the task it is running at the moment are stopped together (whole cgroup)
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

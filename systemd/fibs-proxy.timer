@@ -1,0 +1,13 @@
+#---------------------------------------------------------------------------------------------------
+# Check the grid proxy every 6 hours (and shortly after boot).
+#---------------------------------------------------------------------------------------------------
+[Unit]
+Description=FiBS grid proxy renewal timer
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,48 @@
+#!/bin/bash
+#---------------------------------------------------------------------------------------------------
+# Run one FiBS engine in the foreground, called by systemd as:   fibsUnit <task>:<host>:<n>
+#                         or check whether it belongs to us:      fibsUnit --check <task>:<host>:<n>
+#---------------------------------------------------------------------------------------------------
+CHECK=0
+if [ "$1" == "--check" ]
+then
+  CHECK=1
+  shift
+fi
+ID="$1"
+IFS=':' read -r TASK HOST INSTANCE EXTRA <<< "$ID"
+if [ -z "$TASK" ] || [ -z "$HOST" ] || [ -z "$INSTANCE" ] || [ -n "$EXTRA" ]
+then
+  echo " ERROR - fibsUnit needs <task>:<host>:<n>, got: '$ID'" >&2
+  exit 2
+fi
+
+# instances are visible on all hosts sharing the home directory, only run our own
+if [ "$HOST" != "$(hostname -s)" ]
+then
+  [ $CHECK == 1 ] && exit 1
+  echo " ERROR - instance $ID does not belong to host $(hostname -s)" >&2
+  exit 2
+fi
+[ $CHECK == 1 ] && exit 0
+
+# all output goes to the engine log (as with the old nohup start), the journal is not always readable
+source $HOME/Tools/FiBS/bin/fibsEnv
+mkdir -p $FIBS_LOGS
+exec >> $FIBS_LOGS/${TASK}-$(hostname)_${INSTANCE}.log 2>&1
+if [ -z "$FIBS_BASE" ]
+then
+  echo " ERROR - FiBS is not setup (FIBS_BASE not set)." >&2
+  exit 2
+fi
+cd $HOME
+
+# task specific setup (proxy, environment etc.)
+if [ -e "$FIBS_CFGS/${TASK}.bash" ]
+then
+  source $FIBS_CFGS/${TASK}.bash
+fi
+
+echo " fibsUnit: $(date) starting engine task=$TASK instance=$INSTANCE on $(hostname)"
+export PYTHONUNBUFFERED=1   # engine log lines appear right away
+exec fibsEngine.py --instance=$INSTANCE --configFile=$TASK

@@ -1,0 +1,12 @@
+#---------------------------------------------------------------------------------------------------
+# Forget finished, failed and dropped queue items older than 30 days, for every task with the
+# database backend ([general] queue = db). The instance is the host it runs on (the home directory
+# is shared, so the unit is visible everywhere): fibs-purge@<short host>.timer
+#---------------------------------------------------------------------------------------------------
+[Unit]
+Description=FiBS queue purge on %i
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/bash -c 'test "$(hostname -s)" = "%i"'
+ExecStart=/bin/bash -c 'source %h/Tools/FiBS/bin/fibsEnv; for cfg in $FIBS_CFGS/*.cfg; do grep -Eq "^queue *= *db" $cfg || continue; task=$(basename $cfg .cfg); echo "$(date "+%%F %%T") $task: $(fibsQueue $task purge 30 2>&1)"; done >> $FIBS_LOGS/purge.log 2>&1'
