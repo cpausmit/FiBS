@@ -11,7 +11,7 @@
 # The script relies on the catalogFile.sh script to be in its path. This script is responsible to
 # perfrom the various tests on the file.
 #===================================================================================================
-import os,sys,socket,subprocess
+import os,sys,socket,subprocess,re
 import calendar,datetime,time
 import MySQLdb
 import rex
@@ -229,6 +229,47 @@ def numberOfEventsInEntry(entry):
 
     return nEvents
 
+def jobReportBases():
+    # the job reports (<GPACK>.empty) are returned by condor to <home>/cms/data/... of the submitting
+    # account: cmsprod and the remote submit user (KRAKEN_REMOTE_USER), KRAKEN_JOB_REPORT_BASES overrides
+    bases = os.getenv('KRAKEN_JOB_REPORT_BASES','')
+    if bases != '':
+        return bases.split(':')
+    bases = [os.path.expanduser('~')]
+    user = os.getenv('KRAKEN_REMOTE_USER','')
+    if user != '':
+        home = os.path.expanduser('~' + user)
+        if home != '~' + user and home not in bases:
+            bases.append(home)
+    return bases
+
+def droppedEventsOk(config,version,dataset,fileName,nEventsLfn,nEvents):
+    # a job running with TryToContinue skips events that throw, the output is then short; accept it
+    # only if the job report shows all input events read, no framework error and exactly the number
+    # of events written that we found in the file (anything else, like a truncated file, is rejected)
+
+    for base in jobReportBases():
+        report = "%s/cms/data/%s/%s/%s/%s.empty"%(base,config,version,dataset,fileName)
+        try:
+            with open(report) as fileH:
+                text = fileH.read()
+        except (IOError,OSError):
+            continue
+        print(' REPORT: ' + report)
+
+        error = re.search(r'<FrameworkError\s+ExitStatus="(\d+)"',text)
+        if error and int(error.group(1)) != 0:
+            print(' REPORT: framework error %s'%(error.group(1)))
+            continue
+        nRead = sum(int(n) for n in re.findall(r'<EventsRead>\s*(\d+)\s*</EventsRead>',text))
+        written = re.findall(r'<TotalEvents>\s*(\d+)\s*</TotalEvents>',text)
+        nWritten = int(written[0]) if len(written) == 1 else -1
+        print(' REPORT: read %d (lfn %d), written %d (file %d)'%(nRead,nEventsLfn,nWritten,nEvents))
+        if nRead == nEventsLfn and nWritten == nEvents:
+            return True
+
+    return False
+
 def makeDatabaseEntry(requestId,fileName,nEvents,fileSize):
 
     sql = "insert into Files(RequestId,FileName,NEvents,SizeBytes) " \
@@ -269,7 +310,14 @@ def processFile(file):
     
     print(' Compare: %d [lfn] and %d [output]'%(nEventsLfn,nEvents))
         
-    if nEvents == nEventsLfn and nEvents>0:
+    accept = (nEvents == nEventsLfn and nEvents>0)
+    if not accept and not delete and 0 < nEvents < nEventsLfn:
+        accept = droppedEventsOk(config,version,dataset,fileName,nEventsLfn,nEvents)
+        if accept:
+            print(' ACCEPT -- job skipped %d bad events (TryToContinue), report confirms the output'%\
+                  (nEventsLfn-nEvents))
+
+    if accept:
         # now move file to final location
         finalFile = getFinalFile(file)
         fileSize = findFileSize(file)
